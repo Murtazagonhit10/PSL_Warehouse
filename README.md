@@ -1,6 +1,6 @@
 # PSL Data Warehouse
 
-A dimensional data warehouse built from the ball-by-ball history of the Pakistan Super League (PSL), using PostgreSQL and Python.
+A dimensional data warehouse, analytics layer and Power BI dashboard built from the ball-by-ball history of the Pakistan Super League (PSL), using PostgreSQL, Python and Power BI.
 
 Course: DL3004 Data Warehousing and Business Intelligence Lab, Fall 2026
 Institution: FAST-NUCES, Lahore Campus
@@ -16,13 +16,13 @@ Group members
 
 ## Overview
 
-The PSL has been played since 2016, and every ball of every match has been recorded. The data is normally seen one scorecard at a time. This project loads the whole history into a star schema so that questions across matches, seasons, teams, players and venues can be answered with ordinary SQL.
+The PSL has been played since 2016, and every ball of every match has been recorded. The data is normally seen one scorecard at a time. This project loads the whole history into a star schema so that questions across matches, seasons, teams, players and venues can be answered with ordinary SQL, and then presents the results in a three page Power BI dashboard.
 
 The warehouse holds 357 matches, 83,799 delivery entries, 13,594 overs and 7,858 squad selections, covering the seasons from 2015/16 to 2026.
 
 ## Data Source
 
-The data comes from [Cricsheet](https://cricsheet.org), which publishes one JSON file for each match. It is released under the Open Data Commons Attribution License (ODC-BY). The raw JSON files are kept in `02_Data/psl_json`.
+The data comes from [Cricsheet](https://cricsheet.org), which publishes one JSON file for each match. It is released under the Open Data Commons Attribution License (ODC-BY). The raw JSON files are kept in the `psl_json` folder.
 
 ## Architecture
 
@@ -32,9 +32,9 @@ The data moves through three PostgreSQL schemas in one database (`PSL_Warehouse`
 |---|---|
 | `psl_staging` | Four tables loaded as text, exactly as they come from the CSV files. They are never edited. |
 | `psl_dw` | The star schema: 9 dimension tables and 3 fact tables. All cleaning and type conversion happens when these are loaded. |
-| `psl_reporting` | Views that answer the ten business questions. |
+| `psl_reporting` | Views that answer the ten business questions, plus the views used by the dashboard. |
 
-The flow is: JSON files, then a Python script that flattens them into four CSV files, then the staging tables, then the warehouse, then the reporting views.
+The flow is: JSON files, then a Python script that flattens them into four CSV files, then the staging tables, then the warehouse, then the reporting views, then Power BI.
 
 ## Star Schema
 
@@ -65,20 +65,26 @@ Every dimension has an integer surrogate key, and the source business key is kep
 ## Repository Structure
 
 ```
-01_Project_Documentation/   Phase 1 documents, data dictionary, cleaning and quality reports
-02_Data/
-    psl_json/               Raw Cricsheet match files
-    csv/                    Flattened files produced by the script
-03_ETL/
-    build_psl_tables.py     Flattens the JSON files into four CSV files
+psl_json/                   Raw Cricsheet match files
+out/                        Flattened CSV files produced by the script
+Documents/                  Phase 1 documents, cleaning and quality reports,
+                            indexing report, business insights report,
+                            dashboard screenshots and final presentation
+Query Scripts/
     psl_staging.sql         Schemas, staging tables, profiling checks, venue mapping
-    psl_data_quality.sql    Validation queries
-04_Data_Warehouse/
     psl_dw.sql              Dimension and fact tables, dimension loads, fact loads
     psl_indexes.sql         Indexes and statistics
-05_Analytics/
+    psl_data_quality.sql    Validation queries
     psl_reporting.sql       Views for the ten business questions
-06_Dashboard/               Power BI report (Phase 3)
+    psl_analytics.sql       Analytical queries (Phase 3)
+    psl_olap.sql            ROLLUP and CUBE queries (Phase 3)
+    psl_views.sql           Reporting views for the dashboard (Phase 3)
+    psl_indexing.sql        Indexing experiments with EXPLAIN ANALYZE (Phase 3)
+Dashboard/
+    PSL_Warehouse.pbix      Power BI report
+    Dashboard_Screenshots.pdf
+build_psl_tables.py         Flattens the JSON files into four CSV files
+README.md
 ```
 
 ## How to Run
@@ -86,14 +92,16 @@ Every dimension has an integer surrogate key, and the source business key is kep
 1. Create a PostgreSQL database named `PSL_Warehouse`.
 2. Flatten the JSON files into CSV files:
    ```
-   python 03_ETL/build_psl_tables.py 02_Data/psl_json 02_Data/csv
+   python build_psl_tables.py psl_json out
    ```
    This writes `matches.csv`, `deliveries.csv`, `match_players.csv` and `over_snapshot.csv`.
 3. Run the first part of `psl_staging.sql` to create the schemas and the four staging tables. Import each CSV file into its table (in pgAdmin: Import/Export, header on). Then run the rest of the file for the profiling checks and the venue mapping table.
 4. Run `psl_dw.sql`. It creates the dimension and fact tables and loads them in that order.
 5. Run `psl_indexes.sql`.
 6. Run `psl_data_quality.sql`. Every check should return 0 problem rows.
-7. Run `psl_reporting.sql` to create the reporting views.
+7. Run `psl_reporting.sql` and `psl_views.sql` to create the views.
+8. Optionally run `psl_analytics.sql`, `psl_olap.sql` and `psl_indexing.sql` to reproduce the Phase 3 results.
+9. Open `Dashboard/PSL_Warehouse.pbix` in Power BI Desktop. If the connection fails, update the PostgreSQL server and database name under Transform data, Data source settings, and refresh.
 
 All load statements use `ON CONFLICT DO NOTHING`, so a load can be run again without creating duplicate rows.
 
@@ -141,13 +149,31 @@ The cricket-limit checks found one real defect, the penalty entries described ab
 
 The views keep sums and counts. Ratios such as strike rate, economy and run rate are calculated from those totals. Super overs are left out of every view that uses ball or over data.
 
+## Phase 3: Analytics, Optimization and Dashboard
+
+**Analytical SQL** (`psl_analytics.sql`). Six queries using CTEs and window functions, including season over season run growth with LAG, ranking of batters and bowlers with RANK, and running totals.
+
+**OLAP** (`psl_olap.sql`). A ROLLUP query for subtotals and grand totals, and a CUBE query for every combination of the chosen dimensions, with GROUPING() used to label the summary rows.
+
+**Dashboard views** (`psl_views.sql`). Three views in `psl_reporting`: `vw_monthly_performance`, `vw_player_analysis` and `vw_team_performance`.
+
+**Indexing** (`psl_indexing.sql`). Three experiments compare query plans before and after adding indexes, using `EXPLAIN (ANALYZE, BUFFERS)`: a B-tree index, a composite index and a covering index with `INCLUDE`. The Indexing Report records the timings, the plans, the storage cost of the indexes and the final recommended set.
+
+**Power BI dashboard** (`Dashboard/PSL_Warehouse.pbix`). The report uses Import mode over the 12 warehouse tables, with relationships between the facts and dimensions, a marked date table and DAX measures for runs, run rate, strike rate, economy and wickets. It has three pages:
+
+1. Executive Overview: headline KPIs and the season trend.
+2. Detailed Analysis: team, player, phase and venue breakdowns.
+3. Decision Page: the dashboard findings turned into a recommendation for management.
+
+The Business Insights Report and the Final Presentation are in `Documents`.
+
 ## Project Status
 
 | Phase | Content | Status |
 |---|---|---|
 | 1 | Business analysis and dimensional design | Complete |
 | 2 | Physical implementation and ETL | Complete |
-| 3 | Analytics and Power BI dashboard | Not started |
+| 3 | Analytics, indexing and Power BI dashboard | Complete |
 
 ## Credits
 
